@@ -134,9 +134,11 @@ ui <- fluidPage(
   sidebarLayout(
     sidebarPanel(
       width = 3,
-      textInput("ticker", "Ticker Symbol", value = "HIMS", placeholder = "e.g. AAPL, SPY"),
+      textInput("ticker", "Ticker Symbol", value = "NBIS", placeholder = "e.g. NBIS, HIMS"),
 
       numericInput("days", "Visual History (Days)", value = 365, min = 30, max = 2000),
+
+      dateInput("end_date", "Chart End Date", value = Sys.Date(), max = Sys.Date()),
 
       helpText("Enter a Yahoo Finance symbol and select Analyze Ticker."),
 
@@ -173,8 +175,8 @@ ui <- fluidPage(
   )
 )
 
-fetch_prices <- function(ticker, from) {
-  tidyquant::tq_get(ticker, get = "stock.prices", from = from)
+fetch_prices <- function(ticker, from, to = Sys.Date()) {
+  tidyquant::tq_get(ticker, get = "stock.prices", from = from, to = to + 1)
 }
 
 # 4. SERVER LOGIC ---------------------------------------------------------
@@ -185,16 +187,18 @@ server <- function(input, output, session) {
     validate(
       need(nzchar(ticker), "Enter a ticker symbol."),
       need(is.finite(input$days) && input$days >= 30 && input$days <= 2000,
-           "Enter a chart window between 30 and 2,000 days.")
+           "Enter a chart window between 30 and 2,000 days."),
+      need(length(input$end_date) == 1 && !is.na(input$end_date) &&
+             as.Date(input$end_date) <= Sys.Date(), "Choose a chart end date through today.")
     )
-    list(ticker = ticker, days = input$days, today = Sys.Date())
+    list(ticker = ticker, days = input$days, today = as.Date(input$end_date))
   }, ignoreNULL = FALSE)
 
   stock_data <- reactive({
     query <- request()
     withProgress(message = "Fetching daily prices...", value = 0.2, {
       raw <- tryCatch(
-        fetch_prices(query$ticker, query$today - (query$days + 730)),
+        fetch_prices(query$ticker, query$today - (query$days + 730), to = query$today),
         error = function(e) NULL
       )
       validate(need(
@@ -202,7 +206,8 @@ server <- function(input, output, session) {
         paste("No prices returned for", query$ticker, "— check the symbol and your connection.")
       ))
       raw <- raw %>%
-        filter(if_all(c(open, high, low, close), is.finite), !is.na(date)) %>%
+        filter(if_all(c(open, high, low, close), is.finite), !is.na(date),
+               date <= query$today) %>%
         arrange(date)
       validate(need(nrow(raw) > 0, "The price history contains no usable rows."))
       raw
